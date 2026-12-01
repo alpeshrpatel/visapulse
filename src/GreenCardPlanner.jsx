@@ -23,6 +23,7 @@ const stageOptions = {
   ],
 }
 
+
 const initialInput = {
   route: 'employmentBased',
   path: 'adjustment',
