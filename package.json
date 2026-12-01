@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build-site.mjs",
+    "feedback:server": "node server/api.js",
     "test": "node --test",
     "typecheck": "tsc -p tsconfig.json",
     "check:site": "node scripts/check-site.mjs",
@@ -18,7 +19,11 @@
     "data:backfill": "node scripts/fetch-archive.mjs --all && (node scripts/build-data.mjs; node scripts/validate-data.mjs && node scripts/crosscheck.mjs)"
   },
   "dependencies": {
+    "dotenv": "^18.0.9",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.3",
     "lucide-react": "^0.468.0",
+    "nodemailer": "^10.3.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

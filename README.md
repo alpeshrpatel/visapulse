@@ -42,3 +42,18 @@ npm run data:backfill                          # one-time: every month since 200
 ## Deploy
 Any static host. Build command `npm run build`, output `dist`. Set `SITE_URL` to the public address.
 See `docs/RUNBOOKS.md` RB4.
+
+## Feedback email delivery (optional)
+`server/api.js` is a small, separately hosted feedback endpoint that forwards the site's feedback form
+to an inbox over SMTP. The static site never holds credentials: it only knows the endpoint's public URL.
+
+1. Copy `.env.example` to `.env` (never committed) and fill in the SMTP and `FEEDBACK_*` settings. Any SMTP
+   provider works; the open-source [Postal](https://github.com/postalserver/postal) is a self-hosted option
+   (it needs a deployed server and sending-domain DNS, see its
+   [getting started guide](https://docs.postalserver.io/getting-started)).
+2. Run it with `npm run feedback:server` on a host of your own (it listens on `API_PORT`, default 3001).
+3. Build the site with `FEEDBACK_ENDPOINT=https://<your-host>/api/feedback` and `FEEDBACK_ALLOWED_ORIGIN`
+   on the server set to the site's origin. Locally: `FEEDBACK_ENDPOINT=http://localhost:3001/api/feedback`
+   and `FEEDBACK_ALLOWED_ORIGIN=http://localhost:4321`.
+
+Without SMTP configuration the endpoint answers 503 and sends nothing.
