@@ -1,10 +1,12 @@
 name: Monthly bulletin refresh
+# DISABLED: the job is skipped until the data scripts exist on this branch (see README "Known issues").
+# To re-enable: restore the schedule below and remove the `if: false` line from the job.
 # Proposes next month's Visa Bulletin as a pull request. A person reviews and merges.
 # It reads the official page only from an Internet Archive snapshot (see docs/DECISIONS.md D19);
 # if no snapshot exists yet the job exits quietly and tries again the next day.
 on:
-  schedule:
-    - cron: '17 14 8-25 * *'
+  # schedule:
+  #   - cron: '17 14 8-25 * *'
   workflow_dispatch:
     inputs:
       period:
@@ -17,6 +19,7 @@ permissions:
 
 jobs:
   refresh:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
