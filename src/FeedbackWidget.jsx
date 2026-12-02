@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { CheckCircle2, MessageCircle, Send, X } from 'lucide-react'
 
-const FEEDBACK_EMAIL = 'alpeshrpatel@gmail.com'
-const FEEDBACK_ENDPOINT = `https://formsubmit.co/ajax/${FEEDBACK_EMAIL}`
+const FEEDBACK_ENDPOINT = import.meta.env.VITE_FEEDBACK_ENDPOINT || '/api/feedback'
 
 export default function FeedbackWidget() {
   const [open, setOpen] = useState(false)
   const [email, setEmail] = useState('')
   const [message, setMessage] = useState('')
+  const [website, setWebsite] = useState('')
   const [status, setStatus] = useState('idle')
   const [notice, setNotice] = useState('')
 
@@ -30,17 +30,16 @@ export default function FeedbackWidget() {
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          email: email.trim() || 'not provided',
+          email: email.trim(),
           message: message.trim(),
-          _subject: 'VisaPulse feedback',
-          _template: 'table',
+          page: window.location.href,
+          website,
         }),
       })
 
-      if (!response.ok) throw new Error('Feedback request failed')
       const data = await response.json().catch(() => ({}))
-      if (data.success === false || data.success === 'false') {
-        throw new Error(data.message || 'Feedback request failed')
+      if (!response.ok || data.success !== true) {
+        throw new Error(data.message || 'Could not send feedback right now.')
       }
 
       setStatus('sent')
@@ -53,13 +52,8 @@ export default function FeedbackWidget() {
         setOpen(false)
       }, 2200)
     } catch (error) {
-      const subject = encodeURIComponent('VisaPulse feedback')
-      const body = encodeURIComponent(
-        `From: ${email.trim() || 'not provided'}\n\n${message.trim()}`,
-      )
-      window.location.href = `mailto:${FEEDBACK_EMAIL}?subject=${subject}&body=${body}`
-      setStatus('idle')
-      setNotice('Opened your email app to send the feedback.')
+      setStatus('error')
+      setNotice(error.message || 'Could not send feedback right now. Please try again later.')
     }
   }
 
@@ -100,6 +94,17 @@ export default function FeedbackWidget() {
               />
             </label>
 
+            <input
+              type="text"
+              name="website"
+              value={website}
+              onChange={(event) => setWebsite(event.target.value)}
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, opacity: 0 }}
+            />
+
             <label className="feedback-field">
               <span>Feedback</span>
               <textarea
@@ -107,6 +112,7 @@ export default function FeedbackWidget() {
                 onChange={(event) => setMessage(event.target.value)}
                 placeholder="Tell us what you think..."
                 rows={5}
+                maxLength={5000}
                 required
               />
             </label>

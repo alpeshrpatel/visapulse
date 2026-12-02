@@ -42,3 +42,18 @@ npm run data:backfill                          # one-time: every month since 200
 ## Deploy
 Any static host. Build command `npm run build`, output `dist`. Set `SITE_URL` to the public address.
 See `docs/RUNBOOKS.md` RB4.
+
+## Feedback email
+
+The Feedback widget posts to `/api/feedback`, a Cloudflare Worker (`worker/index.js`) that emails each
+submission through [Resend](https://resend.com) (free tier: 3,000 emails/month).
+
+1. Create a Resend account with the inbox that should receive feedback, and create an API key.
+2. In Cloudflare → Workers & Pages → visapulse → Settings → Variables and Secrets, add secrets
+   `RESEND_API_KEY` (the key) and `FEEDBACK_TO` (the inbox). Optional `FEEDBACK_FROM` once you verify a
+   domain in Resend; until then mail comes from `onboarding@resend.dev`, which only delivers to the Resend
+   account's own email.
+3. Cloudflare build settings: build command `npm run build`, deploy command `npx wrangler deploy`.
+
+Locally: `npm run dev:worker` serves the built site plus the API at http://localhost:8787. Copy
+`.dev.vars.example` to `.dev.vars` to send real emails.
