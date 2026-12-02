@@ -19,8 +19,6 @@ import {
 import GreenCardPlanner from './GreenCardPlanner.jsx'
 import FeedbackWidget from './FeedbackWidget.jsx'
 import {
-  buildMovementSnapshot,
-  formatMovementDelta,
   getDatasetCoverage,
   getNearestPriorDataPeriod,
   getNumericDateDelta,
@@ -281,9 +279,6 @@ function App() {
   const executiveSummary = createExecutiveSummary(period, monthlyInsights)
   const comparisonPeriod = getComparisonPeriod(period, comparison)
   const comparisonData = comparisonPeriod ? bulletinsByPeriod[comparisonPeriod] : null
-  const anchorData = twoYearsAgoPeriod ? bulletinsByPeriod[twoYearsAgoPeriod] : null
-  const currentMovements = getBulletinMovements(bulletinData, anchorData)
-  const movementSnapshot = buildMovementSnapshot(period, twoYearsAgoPeriod, currentMovements)
   const datasetRange = datasetCoverage.periods
   const datasetStartPeriod = datasetCoverage.startPeriod
   const datasetEndPeriod = datasetCoverage.endPeriod
@@ -631,21 +626,6 @@ function App() {
           </p>
         </section>
 
-        
-            <div className="movement-list">
-              {movementSnapshot.moves.slice(0, 20).map((item) => (
-                <div className="movement-row" key={`${item.group}-${item.code}-${item.country}`}>
-                  <span className="movement-row-label">
-                    <span className="mover-category">{categoryLabels[item.code] ?? item.code}</span>
-                    <span>{item.countryName}</span>
-                  </span>
-                  <span className={`movement-row-value movement-${item.change.type}`}>
-                    {item.change.type === 'advance' ? 'Advanced' : item.change.type === 'retrogression' ? 'Retrogressed' : 'Unchanged'}
-                  </span>
-                  <span className="movement-row-days">{formatMovementDelta(item.days, item.change)}</span>
-                </div>
-              ))}
-            </div>
           <div className="movement-since">
             <span className="section-kicker">SINCE 2002</span>
             <div className="movement-since-grid">

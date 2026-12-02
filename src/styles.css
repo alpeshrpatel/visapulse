@@ -340,15 +340,6 @@ h1 span { color: var(--green); }
 .movement-window { font-size: 12px; font-weight: 700; color: var(--green); letter-spacing: 0.5px; }
 .movement-summary { max-width: 780px; color: var(--text-muted); font-size: 13px; line-height: 1.6; margin-bottom: 18px; }
 .movement-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .85fr); gap: 18px; align-items: start; }
-.movement-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; padding-right: 8px; }
-.movement-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); }
-.movement-row-label { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.movement-row-label .mover-category { flex: 0 0 auto; }
-.movement-row-value { font-weight: 700; font-size: 11px; text-align: center; padding: 3px 7px; border-radius: 4px; white-space: nowrap; }
-.movement-row-value.movement-advance { color: var(--green); background: var(--green-light); }
-.movement-row-value.movement-retrogression { color: var(--coral); background: var(--family-chip-surface); }
-.movement-row-value.movement-unchanged { color: var(--text-muted); background: var(--control-surface); }
-.movement-row-days { font-size: 12px; font-weight: 700; color: var(--text-muted); text-align: right; }
 .movement-legend { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .movement-legend-item { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-control); }
 .movement-legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
@@ -359,7 +350,6 @@ h1 span { color: var(--green); }
 .movement-since-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 920px) {
   .movement-grid { grid-template-columns: 1fr; }
-  .movement-list { max-height: 220px; }
 }
 .movement-since-card { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; background: var(--white); }
 .movement-since-label { display: block; color: var(--text-caption); font-size: 10px; font-weight: 700; letter-spacing: 1px; }
