@@ -12,10 +12,14 @@ function post(body, headers = {}) {
   })
 }
 
-function fakeResend(status = 200) {
+function fakeResend(status = 200, whatsappReply = 'Message queued. You will receive it in a few seconds.', whatsappStatus = 200) {
   const calls = []
   const fetchImpl = async (url, init) => {
-    calls.push({ url, init, body: JSON.parse(init.body) })
+    if (String(url).startsWith('https://api.callmebot.com/')) {
+      calls.push({ url: String(url), init })
+      return new Response(whatsappReply, { status: whatsappStatus })
+    }
+    calls.push({ url, init, body: init?.body ? JSON.parse(init.body) : undefined })
     return new Response(JSON.stringify({ id: 'email_1' }), { status })
   }
   return { calls, fetchImpl }
@@ -71,4 +75,37 @@ test('reports unconfigured and failed delivery', async () => {
   assert.equal((await handleFeedback(post({ message: 'hi' }), {}, fetchImpl)).status, 503)
   const failing = fakeResend(422)
   assert.equal((await handleFeedback(post({ message: 'hi' }), env, failing.fetchImpl)).status, 502)
+})
+
+const whatsappEnv = { CALLMEBOT_API_KEY: '123456', WHATSAPP_PHONE: '+15550001111' }
+
+test('sends to WhatsApp as well as email when both are configured', async () => {
+  const { calls, fetchImpl } = fakeResend()
+  const res = await handleFeedback(post({ email: 'me@example.com', message: 'Hello & thanks' }), { ...env, ...whatsappEnv }, fetchImpl)
+  assert.equal(res.status, 200)
+  assert.equal(calls.length, 2)
+  const wa = new URL(calls.find((c) => c.url.startsWith('https://api.callmebot.com/')).url)
+  assert.equal(wa.pathname, '/whatsapp.php')
+  assert.equal(wa.searchParams.get('phone'), '+15550001111')
+  assert.equal(wa.searchParams.get('apikey'), '123456')
+  assert.equal(wa.searchParams.get('text'), 'VisaPulse feedback\nFrom: me@example.com\n\nHello & thanks')
+})
+
+test('WhatsApp alone is enough, and long messages are trimmed for it', async () => {
+  const { calls, fetchImpl } = fakeResend()
+  const res = await handleFeedback(post({ message: 'y'.repeat(3000) }), whatsappEnv, fetchImpl)
+  assert.equal(res.status, 200)
+  assert.equal(calls.length, 1)
+  const text = new URL(calls[0].url).searchParams.get('text')
+  assert.ok(text.endsWith('y'.repeat(10) + '\u2026'))
+  assert.ok(text.length < 1100)
+})
+
+test('one failed channel does not lose feedback the other delivered', async () => {
+  const waDown = fakeResend(200, 'APIKey is invalid', 200)
+  assert.equal((await handleFeedback(post({ message: 'hi' }), { ...env, ...whatsappEnv }, waDown.fetchImpl)).status, 200)
+  const emailDown = fakeResend(422)
+  assert.equal((await handleFeedback(post({ message: 'hi' }), { ...env, ...whatsappEnv }, emailDown.fetchImpl)).status, 200)
+  const bothDown = fakeResend(422, 'error', 500)
+  assert.equal((await handleFeedback(post({ message: 'hi' }), { ...env, ...whatsappEnv }, bothDown.fetchImpl)).status, 502)
 })

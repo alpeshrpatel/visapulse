@@ -55,5 +55,17 @@ submission through [Resend](https://resend.com) (free tier: 3,000 emails/month).
    account's own email.
 3. Cloudflare build settings: build command `npm run build`, deploy command `npx wrangler deploy`.
 
+### WhatsApp notifications (optional, free)
+
+Each submission can also be sent to your WhatsApp through [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/).
+CallMeBot only messages the phone that activated the key, so this is for notifying yourself.
+
+1. Follow CallMeBot's instructions: save their WhatsApp number in your contacts and send it the activation
+   message. It replies with your API key.
+2. Add secrets `WHATSAPP_PHONE` (international format, e.g. `+14805551234`) and `CALLMEBOT_API_KEY` in
+   Cloudflare, and the same lines in `.dev.vars` for local runs.
+
+Email and WhatsApp are each used when configured. A submission succeeds if at least one channel delivers it.
+
 Locally: `npm run dev:worker` serves the built site plus the API at http://localhost:8787. Copy
 `.dev.vars.example` to `.dev.vars` to send real emails.
