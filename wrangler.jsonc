@@ -12,5 +12,7 @@
   // RESEND_API_KEY and FEEDBACK_TO are secrets set in the Cloudflare dashboard (or with
   // `npx wrangler secret put`). keep_vars stops deploys from wiping dashboard variables.
   "keep_vars": true,
+  // Non-production branch builds run `npx wrangler preview`, which requires this block.
+  "previews": {},
   "observability": { "enabled": true }
 }
