@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "test": "node --test test/greenCardTimeline.test.js",
+    "test": "node --test test/greenCardTimeline.test.js test/feedbackWorker.test.js",
     "preview": "vite preview --host 0.0.0.0",
-    "check": "npm test && npm run build"
+    "check": "npm test && npm run build",
+    "dev:worker": "vite build && wrangler dev",
+    "deploy": "vite build && wrangler deploy"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
@@ -18,6 +20,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^6.0.5"
+    "vite": "^6.0.5",
+    "wrangler": "^4.170.0"
   }
 }
