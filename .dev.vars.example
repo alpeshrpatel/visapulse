@@ -1,3 +1,6 @@
 # Copy to .dev.vars (git-ignored) to send real feedback emails from `npm run dev:worker`.
 RESEND_API_KEY=re_your_key_here
 FEEDBACK_TO=you@example.com
+# Optional WhatsApp notifications via CallMeBot (free). Phone in international format.
+WHATSAPP_PHONE=+15555550123
+CALLMEBOT_API_KEY=your_callmebot_key
