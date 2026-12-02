@@ -599,6 +599,32 @@ h1 span { color: var(--green); }
   filter: brightness(1.05);
 }
 
+.feedback-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.feedback-whatsapp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  background: #25d366;
+  color: #ffffff;
+  box-shadow: var(--shadow);
+  text-decoration: none;
+  transition: transform 160ms ease, filter 160ms ease;
+}
+
+.feedback-whatsapp:hover,
+.feedback-whatsapp:focus-visible {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
 .feedback-panel {
   width: min(360px, calc(100vw - 32px));
   border: 1px solid var(--line);
