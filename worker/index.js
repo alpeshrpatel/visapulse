@@ -17,7 +17,7 @@ const MAX_MESSAGE = 5000
 const MAX_EMAIL = 254
 const MAX_WHATSAPP = 1000
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const DEFAULT_FROM = 'VisaPulse Feedback <onboarding@resend.dev>'
+const DEFAULT_FROM = 'VisaPulse Feedback <hello@gotestli.com>'
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
