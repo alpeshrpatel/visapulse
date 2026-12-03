@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import GreenCardPlanner from './GreenCardPlanner.jsx'
 import FeedbackWidget from './FeedbackWidget.jsx'
+import AccountMenu from './AccountMenu.jsx'
 import {
   getDatasetCoverage,
   getNearestPriorDataPeriod,
@@ -340,6 +341,7 @@ function App() {
         </a>
         <div className="topbar-right">
           <span className="edition-label">IMMIGRATION DATA, MADE CLEAR</span>
+          <AccountMenu />
           <a className="source-link" href={bulletinData.bulletin.officialSourceUrl} target="_blank" rel="noreferrer">
             Official bulletin <ArrowUpRight size={14} />
           </a>
