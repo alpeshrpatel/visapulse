@@ -6,13 +6,14 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "test": "node --test test/greenCardTimeline.test.js test/feedbackWorker.test.js",
+    "test": "node --test test/greenCardTimeline.test.js test/feedbackWorker.test.js test/auth.test.js",
     "preview": "vite preview --host 0.0.0.0",
     "check": "npm test && npm run build",
     "dev:worker": "vite build && wrangler dev",
     "deploy": "vite build && wrangler deploy"
   },
   "dependencies": {
+    "firebase": "^13.4.0",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

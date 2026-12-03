@@ -4,3 +4,8 @@ FEEDBACK_TO=you@example.com
 # Optional WhatsApp notifications via CallMeBot (free). Phone in international format.
 WHATSAPP_PHONE=+15555550123
 CALLMEBOT_API_KEY=your_callmebot_key
+
+# Sign-in with Google and Facebook through Firebase (see README "Sign-in").
+# FIREBASE_PROJECT_ID is the Firebase project id; SESSION_SECRET signs session cookies (openssl rand -hex 32).
+FIREBASE_PROJECT_ID=your-firebase-project-id
+SESSION_SECRET=replace_with_long_random_string
