@@ -163,16 +163,6 @@ a { color: inherit; }
 .edition-label { color: var(--text-subtle); }
 .source-link { display: inline-flex; align-items: center; gap: 6px; color: var(--green); font-size: 12px; font-weight: 700; text-decoration: none; }
 .source-link:hover, .table-footer a:hover { color: var(--coral); }
-.account { position: relative; }
-.account-chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border: 1px solid var(--control-border); border-radius: 999px; background: var(--white); color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; transition: border-color .18s, color .18s; }
-.account-chip img { border-radius: 999px; }
-.account-chip:hover { border-color: var(--green); color: var(--green); }
-.account-chip:focus-visible, .account-provider:focus-visible { outline: 2px solid var(--coral); outline-offset: 3px; }
-.account-panel { position: absolute; right: 0; top: calc(100% + 8px); z-index: 1100; display: grid; gap: 6px; min-width: 230px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); box-shadow: var(--shadow); }
-.account-email { margin: 0 0 4px; padding: 0 4px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
-.account-provider { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--white); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
-.account-provider:hover { border-color: var(--green); color: var(--green); }
-.account-notice { position: absolute; right: 0; top: calc(100% + 8px); z-index: 1100; max-width: 280px; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--white); border: 1px solid var(--line); color: var(--coral); font-size: 12px; }
 .theme-toggle { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--control-border); background: var(--white); color: var(--ink); cursor: pointer; transition: background .18s, color .18s, border-color .18s, transform .18s; }
 .theme-toggle:hover { border-color: var(--green); color: var(--green); transform: translateY(-1px); }
 .theme-toggle:focus-visible { outline: 2px solid var(--coral); outline-offset: 3px; }

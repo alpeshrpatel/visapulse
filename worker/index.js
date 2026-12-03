@@ -1,5 +1,4 @@
 // Cloudflare Worker: serves the built site from ./dist and handles
-// GET /api/auth/* for sign-in with Google, Facebook and LinkedIn (worker/auth.js).
 // POST /api/feedback by emailing the submission through Resend and/or sending it to WhatsApp.
 //
 // Email settings (Cloudflare dashboard → Workers → visapulse → Settings → Variables and Secrets):
@@ -13,8 +12,6 @@
 //   FEEDBACK_FROM   sender, e.g. "VisaPulse <feedback@yourdomain.com>" once a domain is verified
 //                   in Resend. Defaults to Resend's test sender, which can only deliver to the
 //                   email address the Resend account was created with.
-
-import { handleAuth } from './auth.js'
 
 const MAX_MESSAGE = 5000
 const MAX_EMAIL = 254
@@ -139,9 +136,6 @@ export default {
     const url = new URL(request.url)
     if (url.pathname === '/api/feedback') {
       return handleFeedback(request, env)
-    }
-    if (url.pathname.startsWith('/api/auth/')) {
-      return handleAuth(request, env)
     }
     return env.ASSETS.fetch(request)
   },
