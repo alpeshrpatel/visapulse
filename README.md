@@ -39,32 +39,32 @@ npm run data:backfill                          # one-time: every month since 200
 `docs/stories/` (one detailed file per open story; start with its README) · `docs/growth/` (marketing and growth plan) ·
 `docs/RUNBOOKS.md` (how to operate) · `docs/LOGBOOK.md` (progress log; resume point for any new session).
 
-## Sign-in with Google, Facebook and LinkedIn (free)
-Visitors can sign in from the header. The Worker runs the OAuth flow itself (`worker/auth.js`), so there is
-no paid auth service and no per-user cost. Sessions are signed HttpOnly cookies that last 7 days.
+## Sign-in with Google and Facebook (Firebase, free)
+Visitors sign in from the header with Google or Facebook. The browser uses the Firebase SDK (loaded only on
+click); the Worker verifies the Firebase ID token against Google's public keys (`worker/auth.js`), then sets a
+signed HttpOnly session cookie that lasts 7 days. Firebase's free Spark plan covers this.
 
-Routes: `GET /api/auth/login/<provider>` starts sign-in, `GET /api/auth/callback/<provider>` finishes it,
-`GET /api/auth/me` returns the signed-in user and the configured providers, and `POST /api/auth/logout` signs out.
+Routes: `POST /api/auth/session` (body `{ "idToken" }`), `GET /api/auth/me`, `POST /api/auth/logout`.
 
-Set up each provider once. Use the redirect URI shown; for local testing add the same path under
-`http://localhost:8787`.
+Setup, once:
+1. **Firebase project:** in the Firebase console, create a project, then Build → Authentication → Get started.
+   Under Sign-in method, enable **Google** and **Facebook**.
+2. **Facebook:** create a Consumer app at Meta for Developers, add the Facebook Login product, and copy its App ID
+   and App Secret into Firebase's Facebook provider. Add Firebase's OAuth redirect URI (shown in that Firebase
+   screen, `https://<project>.firebaseapp.com/__/auth/handler`) to the app's Valid OAuth Redirect URIs.
+3. **Authorized domains:** in Firebase → Authentication → Settings → Authorized domains, make sure `localhost` and
+   your live domain are listed.
+4. **Web config (build time):** copy `.env.example` to `.env.local` and fill in the `VITE_FIREBASE_*` values from
+   Firebase → Project settings → Your apps. On Cloudflare, add the same names under the build variables.
+5. **Worker secrets:** set `FIREBASE_PROJECT_ID` (your project id) and `SESSION_SECRET` (`openssl rand -hex 32`)
+   as runtime variables in Cloudflare, and in `.dev.vars` for local runs.
 
-| Provider | Create it at | Redirect URI | Secrets |
-|----------|--------------|--------------|---------|
-| Google | Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application) | `https://<your-domain>/api/auth/callback/google` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
-| Facebook | Meta for Developers → Create app (Consumer) → Facebook Login → Settings → Valid OAuth Redirect URIs | `https://<your-domain>/api/auth/callback/facebook` | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` |
-| LinkedIn | LinkedIn Developers → Create app → Products → "Sign In with LinkedIn using OpenID Connect" → Auth → Redirect URLs | `https://<your-domain>/api/auth/callback/linkedin` | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` |
-
-Also set `SESSION_SECRET` (a long random string, e.g. `openssl rand -hex 32`). Without it, sign-in is off.
-
-- **Facebook:** while the app is in development mode, only its admins and testers can sign in. Going public
-  needs Meta's App Review for the `email` permission.
-- **LinkedIn:** the OpenID Connect product must be approved on the app before sign-in works.
-- **Users table (optional):** create a D1 database, apply `migrations/0001_users.sql`, and uncomment the `DB`
-  binding in `wrangler.jsonc`. Each sign-in is then recorded once per account. Count registered users with
-  `SELECT COUNT(*) FROM users;`. Without D1, sign-in still works but nothing is stored.
-- **Privacy:** signing in collects name, email and profile picture. Add a privacy policy page before opening
-  sign-in to the public.
+Notes:
+- Users are listed in Firebase → Authentication → Users. The count there is the registered-user total.
+- Facebook sign-in works for app admins and testers until the app is made public in Meta, which can require
+  App Review for the `email` permission.
+- Signing in collects name, email and profile picture. Add a privacy policy page before opening sign-in to the public.
+- Until the `VITE_FIREBASE_*` values and `FIREBASE_PROJECT_ID` are set, the header shows no sign-in button.
 
 ## Deploy
 Any static host. Build command `npm run build`, output `dist`. Set `SITE_URL` to the public address.

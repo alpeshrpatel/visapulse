@@ -1,218 +1,162 @@
-import { test } from 'node:test'
+import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { handleAuth, signToken, verifyToken, getCookie } from '../worker/auth.js'
+import { handleAuth, resetKeyCache, FIREBASE_JWKS_URL } from '../worker/auth.js'
 
+const PROJECT = 'visapulse-test'
 const SECRET = 'test-session-secret'
-const env = {
-  SESSION_SECRET: SECRET,
-  GOOGLE_CLIENT_ID: 'google-id',
-  GOOGLE_CLIENT_SECRET: 'google-secret',
-  FACEBOOK_APP_ID: 'fb-id',
-  FACEBOOK_APP_SECRET: 'fb-secret',
-  LINKEDIN_CLIENT_ID: 'li-id',
-  LINKEDIN_CLIENT_SECRET: 'li-secret',
-}
 const ORIGIN = 'https://visapulse.example'
+const env = { FIREBASE_PROJECT_ID: PROJECT, SESSION_SECRET: SECRET }
+const enc = new TextEncoder()
 
-function get(path, cookie) {
-  return new Request(ORIGIN + path, { headers: cookie ? { Cookie: cookie } : {} })
+let privateKey
+let publicJwk
+
+before(async () => {
+  const pair = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  )
+  privateKey = pair.privateKey
+  publicJwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'key-1', alg: 'RS256', use: 'sig' }
+})
+
+const b64url = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const jsonB64 = (value) => b64url(enc.encode(JSON.stringify(value)))
+
+// Builds a Firebase-style ID token signed with the test key.
+async function firebaseToken(overrides = {}, { kid = 'key-1', alg = 'RS256' } = {}) {
+  const now = Math.floor(Date.now() / 1000)
+  const claims = {
+    aud: PROJECT,
+    iss: `https://securetoken.google.com/${PROJECT}`,
+    sub: 'firebase-user-1',
+    iat: now,
+    exp: now + 3600,
+    auth_time: now,
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    picture: 'https://img.example/ada.png',
+    firebase: { sign_in_provider: 'google.com' },
+    ...overrides,
+  }
+  const head = jsonB64({ alg, kid, typ: 'JWT' })
+  const body = jsonB64(claims)
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(`${head}.${body}`))
+  return `${head}.${body}.${b64url(signature)}`
 }
 
-// Pulls "name=value" out of a Set-Cookie header so it can be sent back as a Cookie.
-function cookiePair(response, name) {
-  const header = response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`))
-  return header ? header.split(';')[0] : null
-}
-
-// Replaces network calls: token exchange and profile lookup.
-function fakeProvider({ tokenOk = true, profile = {}, profileOk = true } = {}) {
+// Stands in for Google's public key endpoint.
+function fakeGoogle(keys = [publicJwk]) {
   const calls = []
-  const fetchImpl = async (url, init) => {
-    calls.push({ url: String(url), init })
-    if (String(url).includes('token') || String(url).includes('oauth/access_token') || String(url).includes('accessToken')) {
-      return tokenOk ? Response.json({ access_token: 'provider-token' }) : new Response('bad', { status: 400 })
+  const fetchImpl = async (url) => {
+    calls.push(String(url))
+    if (String(url) === FIREBASE_JWKS_URL) {
+      return new Response(JSON.stringify({ keys }), { headers: { 'Cache-Control': 'public, max-age=3600' } })
     }
-    return profileOk ? Response.json(profile) : new Response('nope', { status: 401 })
+    return new Response('no', { status: 404 })
   }
   return { calls, fetchImpl }
 }
 
-async function startLogin(provider) {
-  const res = await handleAuth(get(`/api/auth/login/${provider}`), env)
-  const location = new URL(res.headers.get('Location'))
-  return { res, location, state: location.searchParams.get('state'), stateCookie: cookiePair(res, 'vp_oauth') }
+function post(path, body, headers = {}) {
+  return new Request(ORIGIN + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN, ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  })
 }
 
-test('signed tokens verify, reject tampering and expire', async () => {
-  const token = await signToken({ name: 'Ada', exp: Math.floor(Date.now() / 1000) + 60 }, SECRET)
-  assert.equal((await verifyToken(token, SECRET)).name, 'Ada')
-  assert.equal(await verifyToken(token, 'other-secret'), null)
-  const [body, sig] = token.split('.')
-  const forged = `${body.slice(0, -2)}${body.slice(-2) === 'AA' ? 'BB' : 'AA'}.${sig}`
-  assert.equal(await verifyToken(forged, SECRET), null)
-  const expired = await signToken({ name: 'Ada', exp: Math.floor(Date.now() / 1000) - 1 }, SECRET)
-  assert.equal(await verifyToken(expired, SECRET), null)
-  assert.equal(await verifyToken('not-a-token', SECRET), null)
-})
+function sessionPair(response) {
+  const header = response.headers.getSetCookie().find((c) => c.startsWith('vp_session='))
+  return header ? header.split(';')[0] : null
+}
 
-test('login redirects to the provider with state, scopes and PKCE for Google', async () => {
-  const google = await startLogin('google')
-  assert.equal(google.res.status, 302)
-  assert.equal(google.location.origin + google.location.pathname, 'https://accounts.google.com/o/oauth2/v2/auth')
-  assert.equal(google.location.searchParams.get('client_id'), 'google-id')
-  assert.equal(google.location.searchParams.get('redirect_uri'), `${ORIGIN}/api/auth/callback/google`)
-  assert.equal(google.location.searchParams.get('scope'), 'openid email profile')
-  assert.equal(google.location.searchParams.get('code_challenge_method'), 'S256')
-  assert.ok(google.state && google.state.length >= 30)
-  assert.ok(google.stateCookie, 'state cookie is set')
-
-  const facebook = await startLogin('facebook')
-  assert.equal(facebook.location.origin, 'https://www.facebook.com')
-  assert.equal(facebook.location.searchParams.get('code_challenge'), null)
-  const linkedin = await startLogin('linkedin')
-  assert.equal(linkedin.location.origin, 'https://www.linkedin.com')
-  assert.equal(linkedin.location.searchParams.get('scope'), 'openid profile email')
-})
-
-test('unconfigured providers and missing session secret are refused', async () => {
-  assert.equal((await handleAuth(get('/api/auth/login/google'), {})).status, 503)
-  assert.equal((await handleAuth(get('/api/auth/login/google'), { ...env, SESSION_SECRET: '' })).status, 503)
-  assert.equal((await handleAuth(get('/api/auth/login/twitter'), env)).status, 404)
-})
-
-test('full sign-in creates a session cookie and records the user', async () => {
-  const { state, stateCookie } = await startLogin('google')
-  const { calls, fetchImpl } = fakeProvider({
-    profile: { sub: 'g-123', email: 'ada@example.com', email_verified: true, name: 'Ada Lovelace', picture: 'https://img/ada.png' },
-  })
-  const res = await handleAuth(
-    get(`/api/auth/callback/google?code=auth-code&state=${state}`, stateCookie),
-    env,
-    fetchImpl,
-  )
-  assert.equal(res.status, 302)
-  assert.equal(res.headers.get('Location'), '/')
-
-  const tokenCall = calls[0]
-  assert.match(tokenCall.init.body.toString(), /grant_type=authorization_code/)
-  assert.match(tokenCall.init.body.toString(), /code_verifier=/)
-  assert.equal(calls[1].init.headers.Authorization, 'Bearer provider-token')
-
-  const session = await verifyToken(cookiePair(res, 'vp_session').split('=')[1], SECRET)
-  assert.equal(session.provider, 'google')
-  assert.equal(session.name, 'Ada Lovelace')
-  assert.equal(session.email, 'ada@example.com')
-  assert.equal(session.sub, 'google:g-123')
-})
-
-test('callback rejects a missing, mismatched or forged state', async () => {
-  const { state, stateCookie } = await startLogin('google')
-  const { fetchImpl } = fakeProvider({ profile: { sub: 'x' } })
-
-  const noCookie = await handleAuth(get(`/api/auth/callback/google?code=c&state=${state}`), env, fetchImpl)
-  assert.equal(noCookie.headers.get('Location'), '/?auth_error=state')
-
-  const wrongState = await handleAuth(get(`/api/auth/callback/google?code=c&state=nope`, stateCookie), env, fetchImpl)
-  assert.equal(wrongState.headers.get('Location'), '/?auth_error=state')
-
-  const otherProvider = await startLogin('facebook')
-  const crossed = await handleAuth(
-    get(`/api/auth/callback/google?code=c&state=${state}`, otherProvider.stateCookie),
-    env,
-    fetchImpl,
-  )
-  assert.equal(crossed.headers.get('Location'), '/?auth_error=state')
-})
-
-test('callback reports provider errors and denied consent without a session', async () => {
-  const { state, stateCookie } = await startLogin('linkedin')
-  const denied = await handleAuth(get(`/api/auth/callback/linkedin?error=access_denied&state=${state}`, stateCookie), env)
-  assert.equal(denied.headers.get('Location'), '/?auth_error=denied')
-
-  const badToken = fakeProvider({ tokenOk: false })
-  const tokenFail = await handleAuth(
-    get(`/api/auth/callback/linkedin?code=c&state=${state}`, stateCookie),
-    env,
-    badToken.fetchImpl,
-  )
-  assert.equal(tokenFail.headers.get('Location'), '/?auth_error=token')
-  assert.equal(cookiePair(tokenFail, 'vp_session'), null)
-
-  const badProfile = fakeProvider({ profileOk: false })
-  const profileFail = await handleAuth(
-    get(`/api/auth/callback/linkedin?code=c&state=${state}`, stateCookie),
-    env,
-    badProfile.fetchImpl,
-  )
-  assert.equal(profileFail.headers.get('Location'), '/?auth_error=profile')
-})
-
-test('Facebook uses GET for the token and handles a missing email', async () => {
-  const { state, stateCookie } = await startLogin('facebook')
-  const { calls, fetchImpl } = fakeProvider({ profile: { id: '42', name: 'Grace' } })
-  const res = await handleAuth(get(`/api/auth/callback/facebook?code=c&state=${state}`, stateCookie), env, fetchImpl)
-  assert.match(calls[0].url, /^https:\/\/graph\.facebook\.com\/v21\.0\/oauth\/access_token\?/)
-  const session = await verifyToken(cookiePair(res, 'vp_session').split('=')[1], SECRET)
-  assert.equal(session.sub, 'facebook:42')
-  assert.equal(session.email, null)
-})
-
-test('a configured D1 database records each sign-in as one row per account', async () => {
-  const rows = []
-  const db = {
-    prepare: () => ({
-      bind: (...values) => ({
-        run: async () => {
-          rows.push(values)
-          return {}
-        },
-      }),
-    }),
-  }
-  const { state, stateCookie } = await startLogin('linkedin')
-  const { fetchImpl } = fakeProvider({ profile: { sub: 'li-9', email: 'l@example.com', name: 'Linda' } })
-  const res = await handleAuth(get(`/api/auth/callback/linkedin?code=c&state=${state}`, stateCookie), { ...env, DB: db }, fetchImpl)
-  assert.equal(res.headers.get('Location'), '/')
-  assert.equal(rows[0][0], 'linkedin')
-  assert.equal(rows[0][1], 'li-9')
-  assert.equal(rows[0][2], 'l@example.com')
-})
-
-test('a database failure does not block sign-in', async () => {
-  const db = { prepare: () => ({ bind: () => ({ run: async () => { throw new Error('D1 down') } }) }) }
-  const { state, stateCookie } = await startLogin('google')
-  const { fetchImpl } = fakeProvider({ profile: { sub: 'g-1', email: 'a@example.com' } })
-  const res = await handleAuth(get(`/api/auth/callback/google?code=c&state=${state}`, stateCookie), { ...env, DB: db }, fetchImpl)
-  assert.equal(res.headers.get('Location'), '/')
-  assert.ok(cookiePair(res, 'vp_session'))
-})
-
-test('me reports the signed-in user and configured providers', async () => {
-  const anonymous = await (await handleAuth(get('/api/auth/me'), env)).json()
-  assert.equal(anonymous.user, null)
-  assert.deepEqual(anonymous.providers, ['google', 'facebook', 'linkedin'])
-
-  const session = await signToken(
-    { provider: 'google', name: 'Ada', email: 'ada@example.com', picture: null, exp: Math.floor(Date.now() / 1000) + 60 },
-    SECRET,
-  )
-  const signedIn = await (await handleAuth(get('/api/auth/me', `vp_session=${session}`), env)).json()
-  assert.equal(signedIn.user.name, 'Ada')
-  assert.equal(signedIn.user.email, 'ada@example.com')
-  assert.equal(getCookie(get('/', `vp_session=${session}`), 'vp_session'), session)
-})
-
-test('logout clears the session cookie', async () => {
-  const res = await handleAuth(
-    new Request(`${ORIGIN}/api/auth/logout`, { method: 'POST', headers: { Origin: ORIGIN } }),
-    env,
-  )
+test('a valid Firebase Google token creates a session and returns the user', async () => {
+  resetKeyCache()
+  const { fetchImpl } = fakeGoogle()
+  const res = await handleAuth(post('/api/auth/session', { idToken: await firebaseToken() }), env, fetchImpl)
   assert.equal(res.status, 200)
-  assert.match(res.headers.get('Set-Cookie'), /^vp_session=; .*Max-Age=0/)
+  const body = await res.json()
+  assert.equal(body.user.provider, 'google')
+  assert.equal(body.user.email, 'ada@example.com')
+  assert.match(res.headers.get('Set-Cookie'), /^vp_session=.*HttpOnly; Secure; SameSite=Lax/)
+})
 
-  const crossSite = await handleAuth(
-    new Request(`${ORIGIN}/api/auth/logout`, { method: 'POST', headers: { Origin: 'https://evil.example' } }),
-    env,
-  )
-  assert.equal(crossSite.status, 403)
+test('a Facebook token is accepted and tagged as facebook', async () => {
+  resetKeyCache()
+  const { fetchImpl } = fakeGoogle()
+  const token = await firebaseToken({ firebase: { sign_in_provider: 'facebook.com' } })
+  const body = await (await handleAuth(post('/api/auth/session', { idToken: token }), env, fetchImpl)).json()
+  assert.equal(body.user.provider, 'facebook')
+})
+
+test('tokens that fail any check are refused with 401 and no cookie', async () => {
+  resetKeyCache()
+  const cases = {
+    'wrong audience': await firebaseToken({ aud: 'someone-else' }),
+    'wrong issuer': await firebaseToken({ iss: 'https://securetoken.google.com/someone-else' }),
+    expired: await firebaseToken({ exp: Math.floor(Date.now() / 1000) - 10 }),
+    'other sign-in provider': await firebaseToken({ firebase: { sign_in_provider: 'password' } }),
+    'missing subject': await firebaseToken({ sub: '' }),
+    'unknown key id': await firebaseToken({}, { kid: 'other-key' }),
+    'HS256 algorithm': await firebaseToken({}, { alg: 'HS256' }),
+  }
+  const { fetchImpl } = fakeGoogle()
+  for (const [label, token] of Object.entries(cases)) {
+    const res = await handleAuth(post('/api/auth/session', { idToken: token }), env, fetchImpl)
+    assert.equal(res.status, 401, label)
+    assert.equal(sessionPair(res), null, label)
+  }
+})
+
+test('a tampered payload fails the signature check', async () => {
+  resetKeyCache()
+  const [head, , sig] = (await firebaseToken()).split('.')
+  const evil = jsonB64({ aud: PROJECT, iss: `https://securetoken.google.com/${PROJECT}`, sub: 'x', iat: 1, exp: 9999999999, auth_time: 1, firebase: { sign_in_provider: 'google.com' }, email: 'mallory@example.com' })
+  const { fetchImpl } = fakeGoogle()
+  const res = await handleAuth(post('/api/auth/session', { idToken: `${head}.${evil}.${sig}` }), env, fetchImpl)
+  assert.equal(res.status, 401)
+})
+
+test('Google keys are fetched once and reused while cached', async () => {
+  resetKeyCache()
+  const { calls, fetchImpl } = fakeGoogle()
+  await handleAuth(post('/api/auth/session', { idToken: await firebaseToken() }), env, fetchImpl)
+  await handleAuth(post('/api/auth/session', { idToken: await firebaseToken() }), env, fetchImpl)
+  assert.equal(calls.filter((url) => url === FIREBASE_JWKS_URL).length, 1)
+})
+
+test('session endpoint refuses cross-site posts, bad bodies and unconfigured setups', async () => {
+  resetKeyCache()
+  const { fetchImpl } = fakeGoogle()
+  const token = await firebaseToken()
+  const crossSite = new Request(`${ORIGIN}/api/auth/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ idToken: token }),
+  })
+  assert.equal((await handleAuth(crossSite, env, fetchImpl)).status, 403)
+  assert.equal((await handleAuth(post('/api/auth/session', '{bad json'), env, fetchImpl)).status, 400)
+  assert.equal((await handleAuth(post('/api/auth/session', { idToken: token }), {}, fetchImpl)).status, 503)
+})
+
+test('me returns the signed-in user and the providers; logout clears the cookie', async () => {
+  resetKeyCache()
+  const { fetchImpl } = fakeGoogle()
+  const login = await handleAuth(post('/api/auth/session', { idToken: await firebaseToken() }), env, fetchImpl)
+  const cookie = sessionPair(login)
+
+  const signedIn = await (await handleAuth(new Request(`${ORIGIN}/api/auth/me`, { headers: { Cookie: cookie } }), env)).json()
+  assert.equal(signedIn.user.name, 'Ada Lovelace')
+  assert.deepEqual(signedIn.providers, ['google', 'facebook'])
+
+  const anonymous = await (await handleAuth(new Request(`${ORIGIN}/api/auth/me`), env)).json()
+  assert.equal(anonymous.user, null)
+  const unconfigured = await (await handleAuth(new Request(`${ORIGIN}/api/auth/me`), {})).json()
+  assert.deepEqual(unconfigured.providers, [])
+
+  const out = await handleAuth(new Request(`${ORIGIN}/api/auth/logout`, { method: 'POST', headers: { Origin: ORIGIN } }), env)
+  assert.match(out.headers.get('Set-Cookie'), /^vp_session=; .*Max-Age=0/)
 })

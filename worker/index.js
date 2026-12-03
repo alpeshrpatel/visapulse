@@ -1,5 +1,5 @@
 // Cloudflare Worker: serves the built site from ./dist and handles
-// GET /api/auth/* for sign-in with Google, Facebook and LinkedIn (worker/auth.js).
+// POST /api/auth/session, GET /api/auth/me, POST /api/auth/logout: Firebase sign-in (worker/auth.js).
 // POST /api/feedback by emailing the submission through Resend and/or sending it to WhatsApp.
 //
 // Email settings (Cloudflare dashboard → Workers → visapulse → Settings → Variables and Secrets):

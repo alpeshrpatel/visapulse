@@ -1,82 +1,21 @@
-// Sign-in with Google, Facebook and LinkedIn, handled entirely inside the Worker (no paid auth service).
+// Sign-in with Google and Facebook through Firebase Authentication.
 //
-// Flow: /api/auth/login/<provider> sets a signed, short-lived "state" cookie and redirects to the provider.
-// The provider redirects back to /api/auth/callback/<provider>, where the Worker checks the state, exchanges
-// the code for an access token, reads the user's basic profile, and sets a signed session cookie.
-//
-// Sessions are stateless HMAC-signed cookies (SESSION_SECRET). Users are optionally recorded in a D1
-// database bound as DB (see migrations/0001_users.sql) so the owner can count registered users.
+// The browser signs the user in with the Firebase SDK and gets a Firebase ID token (a signed JWT).
+// POST /api/auth/session sends that token here; the Worker checks its signature and claims against
+// Google's public keys, then sets a signed session cookie (SESSION_SECRET) that lasts 7 days.
+// Firebase lists the sign-in count for the project in the Firebase console (Authentication → Users).
 
 const SESSION_COOKIE = 'vp_session'
-const STATE_COOKIE = 'vp_oauth'
 const SESSION_TTL = 60 * 60 * 24 * 7 // seconds
-const STATE_TTL = 60 * 10
-
-// Provider endpoints. Facebook is pinned to one Graph API version; bump it when Meta retires it.
-export const PROVIDERS = {
-  google: {
-    label: 'Google',
-    idKey: 'GOOGLE_CLIENT_ID',
-    secretKey: 'GOOGLE_CLIENT_SECRET',
-    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-    tokenUrl: 'https://oauth2.googleapis.com/token',
-    tokenMethod: 'POST',
-    profileUrl: 'https://openidconnect.googleapis.com/v1/userinfo',
-    scope: 'openid email profile',
-    pkce: true,
-    normalize: (p) => ({
-      providerId: p.sub,
-      email: p.email ?? null,
-      emailVerified: p.email_verified === true,
-      name: p.name ?? null,
-      picture: p.picture ?? null,
-    }),
-  },
-  facebook: {
-    label: 'Facebook',
-    idKey: 'FACEBOOK_APP_ID',
-    secretKey: 'FACEBOOK_APP_SECRET',
-    authorizeUrl: 'https://www.facebook.com/v21.0/dialog/oauth',
-    tokenUrl: 'https://graph.facebook.com/v21.0/oauth/access_token',
-    tokenMethod: 'GET',
-    profileUrl: 'https://graph.facebook.com/v21.0/me?fields=id,name,email,picture.width(200).height(200)',
-    scope: 'email,public_profile',
-    pkce: false,
-    normalize: (p) => ({
-      providerId: p.id,
-      email: p.email ?? null,
-      emailVerified: Boolean(p.email),
-      name: p.name ?? null,
-      picture: p.picture?.data?.url ?? null,
-    }),
-  },
-  linkedin: {
-    label: 'LinkedIn',
-    idKey: 'LINKEDIN_CLIENT_ID',
-    secretKey: 'LINKEDIN_CLIENT_SECRET',
-    authorizeUrl: 'https://www.linkedin.com/oauth/v2/authorization',
-    tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
-    tokenMethod: 'POST',
-    profileUrl: 'https://api.linkedin.com/v2/userinfo',
-    scope: 'openid profile email',
-    pkce: false,
-    normalize: (p) => ({
-      providerId: p.sub,
-      email: p.email ?? null,
-      emailVerified: p.email_verified === true,
-      name: p.name ?? ([p.given_name, p.family_name].filter(Boolean).join(' ') || null),
-      picture: p.picture ?? null,
-    }),
-  },
-}
+const ALLOWED_PROVIDERS = { 'google.com': 'google', 'facebook.com': 'facebook' }
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
-function json(body, status = 200) {
+function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extraHeaders },
   })
 }
 
@@ -91,24 +30,18 @@ function b64urlToBytes(text) {
   return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))
 }
 
-export function randomToken(byteLength = 32) {
-  const bytes = new Uint8Array(byteLength)
-  crypto.getRandomValues(bytes)
-  return b64url(bytes)
-}
-
 function hmacKey(secret) {
   return crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
 }
 
-// Signed token = base64url(JSON payload) + "." + base64url(HMAC-SHA256). Payload must include exp (seconds).
-export async function signToken(payload, secret) {
+// Session token = base64url(JSON payload) + "." + base64url(HMAC-SHA256). Payload carries exp (seconds).
+export async function signSession(payload, secret) {
   const body = b64url(enc.encode(JSON.stringify(payload)))
   const signature = await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(body))
   return `${body}.${b64url(signature)}`
 }
 
-export async function verifyToken(token, secret) {
+export async function verifySession(token, secret) {
   if (typeof token !== 'string' || !token.includes('.')) return null
   const [body, signature] = token.split('.')
   try {
@@ -122,187 +55,133 @@ export async function verifyToken(token, secret) {
   }
 }
 
-function safeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  return diff === 0
+// ---- Firebase ID token verification -------------------------------------------------------------
+
+export const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
+
+let keyCache = { keys: null, until: 0 }
+
+export function resetKeyCache() {
+  keyCache = { keys: null, until: 0 }
 }
 
-export function getCookie(request, name) {
+// Google's signing keys change rarely; cache them for as long as the response says (default 1 hour).
+async function signingKeys(fetchImpl) {
+  if (keyCache.keys && Date.now() < keyCache.until) return keyCache.keys
+  const response = await fetchImpl(FIREBASE_JWKS_URL)
+  if (!response.ok) throw new Error(`Could not load Firebase signing keys (${response.status})`)
+  const { keys = [] } = await response.json()
+  const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get('Cache-Control') || '')?.[1]) || 3600
+  keyCache = { keys: new Map(keys.map((key) => [key.kid, key])), until: Date.now() + maxAge * 1000 }
+  return keyCache.keys
+}
+
+// Returns the token's claims if it is a valid, unexpired Firebase ID token for this project, else null.
+export async function verifyFirebaseIdToken(idToken, projectId, fetchImpl = fetch) {
+  if (typeof idToken !== 'string' || idToken.split('.').length !== 3) return null
+  const [headerPart, claimsPart, signaturePart] = idToken.split('.')
+  try {
+    const header = JSON.parse(dec.decode(b64urlToBytes(headerPart)))
+    if (header.alg !== 'RS256' || !header.kid) return null
+
+    const jwk = (await signingKeys(fetchImpl)).get(header.kid)
+    if (!jwk) return null
+    const key = await crypto.subtle.importKey(
+      'jwk',
+      { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    )
+    const valid = await crypto.subtle.verify(
+      'RSASSA-PKCS1-v1_5',
+      key,
+      b64urlToBytes(signaturePart),
+      enc.encode(`${headerPart}.${claimsPart}`),
+    )
+    if (!valid) return null
+
+    const claims = JSON.parse(dec.decode(b64urlToBytes(claimsPart)))
+    const now = Math.floor(Date.now() / 1000)
+    if (claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}`) return null
+    if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128) return null
+    if (!(claims.exp > now) || !(claims.iat <= now + 300) || !(claims.auth_time <= now + 300)) return null
+    return claims
+  } catch {
+    return null
+  }
+}
+
+// ---- Routes ---------------------------------------------------------------------------------------
+
+function configured(env) {
+  return Boolean(env.FIREBASE_PROJECT_ID && env.SESSION_SECRET)
+}
+
+function providersFor(env) {
+  return configured(env) ? Object.values(ALLOWED_PROVIDERS) : []
+}
+
+function getCookie(request, name) {
   for (const part of (request.headers.get('Cookie') || '').split(';')) {
     const index = part.indexOf('=')
-    if (index > 0 && part.slice(0, index).trim() === name) {
-      return decodeURIComponent(part.slice(index + 1).trim())
-    }
+    if (index > 0 && part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim())
   }
   return null
 }
 
-function setCookie(name, value, maxAge) {
-  return `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`
+function sessionCookie(value, maxAge) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`
 }
 
-function clearCookie(name) {
-  return `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`
-}
+async function createSession(request, env, fetchImpl) {
+  if (!configured(env)) return json({ success: false, message: 'Sign-in is not configured.' }, 503)
 
-function redirectTo(path, cookies = []) {
-  const headers = new Headers({ Location: path })
-  for (const cookie of cookies) headers.append('Set-Cookie', cookie)
-  return new Response(null, { status: 302, headers })
-}
+  const origin = request.headers.get('Origin')
+  if (origin && origin !== new URL(request.url).origin) return json({ success: false, message: 'Forbidden' }, 403)
 
-function configuredProviders(env) {
-  return Object.keys(PROVIDERS).filter((name) => env[PROVIDERS[name].idKey] && env[PROVIDERS[name].secretKey])
-}
-
-function providerConfig(env, name) {
-  const provider = PROVIDERS[name]
-  if (!provider || !configuredProviders(env).includes(name)) return null
-  return { ...provider, id: env[provider.idKey], secret: env[provider.secretKey] }
-}
-
-async function pkceChallenge(verifier) {
-  return b64url(await crypto.subtle.digest('SHA-256', enc.encode(verifier)))
-}
-
-function nowSeconds() {
-  return Math.floor(Date.now() / 1000)
-}
-
-async function saveUser(env, user) {
-  if (!env.DB) return
-  await env.DB.prepare(
-    `INSERT INTO users (provider, provider_id, email, name, picture, created_at, last_login_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
-     ON CONFLICT(provider, provider_id) DO UPDATE SET
-       email = excluded.email, name = excluded.name, picture = excluded.picture, last_login_at = excluded.last_login_at`,
-  )
-    .bind(user.provider, user.providerId, user.email, user.name, user.picture, new Date().toISOString())
-    .run()
-}
-
-async function login(request, env, name) {
-  if (!PROVIDERS[name]) return json({ success: false, message: 'Not found' }, 404)
-  const provider = providerConfig(env, name)
-  if (!provider || !env.SESSION_SECRET) return json({ success: false, message: 'Sign-in is not configured.' }, 503)
-
-  const state = randomToken(24)
-  const verifier = provider.pkce ? randomToken(48) : null
-  const redirectUri = `${new URL(request.url).origin}/api/auth/callback/${name}`
-  const params = new URLSearchParams({
-    client_id: provider.id,
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    scope: provider.scope,
-    state,
-  })
-  if (verifier) {
-    params.set('code_challenge', await pkceChallenge(verifier))
-    params.set('code_challenge_method', 'S256')
-  }
-
-  const stateCookie = await signToken({ state, verifier, provider: name, exp: nowSeconds() + STATE_TTL }, env.SESSION_SECRET)
-  return redirectTo(`${provider.authorizeUrl}?${params}`, [setCookie(STATE_COOKIE, stateCookie, STATE_TTL)])
-}
-
-async function callback(request, env, name, fetchImpl) {
-  if (!PROVIDERS[name]) return json({ success: false, message: 'Not found' }, 404)
-  const provider = providerConfig(env, name)
-  if (!provider || !env.SESSION_SECRET) return json({ success: false, message: 'Sign-in is not configured.' }, 503)
-
-  const url = new URL(request.url)
-  const fail = (reason) => redirectTo(`/?auth_error=${reason}`, [clearCookie(STATE_COOKIE)])
-  if (url.searchParams.get('error')) return fail('denied')
-
-  const code = url.searchParams.get('code')
-  const state = url.searchParams.get('state')
-  const saved = await verifyToken(getCookie(request, STATE_COOKIE), env.SESSION_SECRET)
-  if (!code || !state || !saved || saved.provider !== name || !safeEqual(saved.state, state)) return fail('state')
-
+  let body
   try {
-    const redirectUri = `${url.origin}/api/auth/callback/${name}`
-    const form = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirectUri,
-      client_id: provider.id,
-      client_secret: provider.secret,
-    })
-    if (saved.verifier) form.set('code_verifier', saved.verifier)
-
-    let tokenResponse
-    if (provider.tokenMethod === 'GET') {
-      tokenResponse = await fetchImpl(`${provider.tokenUrl}?${form}`)
-    } else {
-      tokenResponse = await fetchImpl(provider.tokenUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-        body: form,
-      })
-    }
-    if (!tokenResponse.ok) return fail('token')
-    const token = await tokenResponse.json().catch(() => null)
-    if (!token?.access_token) return fail('token')
-
-    const profileResponse = await fetchImpl(provider.profileUrl, {
-      headers: { Authorization: `Bearer ${token.access_token}`, Accept: 'application/json' },
-    })
-    if (!profileResponse.ok) return fail('profile')
-    const profile = provider.normalize(await profileResponse.json().catch(() => ({})))
-    if (!profile.providerId) return fail('profile')
-
-    const user = { provider: name, providerId: String(profile.providerId), ...profile }
-    try {
-      await saveUser(env, user)
-    } catch (error) {
-      // Recording the user must never block their sign-in.
-      console.error('Could not record user', error?.message ?? error)
-    }
-
-    const session = await signToken(
-      {
-        sub: `${name}:${user.providerId}`,
-        provider: name,
-        name: user.name,
-        email: user.email,
-        picture: user.picture,
-        exp: nowSeconds() + SESSION_TTL,
-      },
-      env.SESSION_SECRET,
-    )
-    return redirectTo('/', [setCookie(SESSION_COOKIE, session, SESSION_TTL), clearCookie(STATE_COOKIE)])
-  } catch (error) {
-    console.error(`${name} sign-in failed`, error?.message ?? error)
-    return fail('error')
+    body = await request.json()
+  } catch {
+    return json({ success: false, message: 'Invalid request body' }, 400)
   }
+
+  const claims = await verifyFirebaseIdToken(body?.idToken, env.FIREBASE_PROJECT_ID, fetchImpl)
+  const provider = claims && ALLOWED_PROVIDERS[claims.firebase?.sign_in_provider]
+  if (!claims || !provider) return json({ success: false, message: 'Sign-in could not be verified.' }, 401)
+
+  const user = {
+    provider,
+    name: typeof claims.name === 'string' ? claims.name.slice(0, 200) : null,
+    email: typeof claims.email === 'string' ? claims.email.slice(0, 254) : null,
+    picture: typeof claims.picture === 'string' ? claims.picture.slice(0, 500) : null,
+  }
+  const session = await signSession(
+    { sub: claims.sub, ...user, exp: Math.floor(Date.now() / 1000) + SESSION_TTL },
+    env.SESSION_SECRET,
+  )
+  return json({ success: true, user }, 200, { 'Set-Cookie': sessionCookie(session, SESSION_TTL) })
 }
 
 async function me(request, env) {
-  const providers = env.SESSION_SECRET ? configuredProviders(env) : []
-  const session = env.SESSION_SECRET ? await verifyToken(getCookie(request, SESSION_COOKIE), env.SESSION_SECRET) : null
-  const user = session
-    ? { provider: session.provider, name: session.name, email: session.email, picture: session.picture }
-    : null
-  return json({ user, providers })
+  const session = configured(env) ? await verifySession(getCookie(request, SESSION_COOKIE), env.SESSION_SECRET) : null
+  const user = session ? { provider: session.provider, name: session.name, email: session.email, picture: session.picture } : null
+  return json({ user, providers: providersFor(env) })
 }
 
 function logout(request) {
   const origin = request.headers.get('Origin')
   if (origin && origin !== new URL(request.url).origin) return json({ success: false, message: 'Forbidden' }, 403)
-  return new Response(JSON.stringify({ success: true }), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Set-Cookie': clearCookie(SESSION_COOKIE) },
-  })
+  return json({ success: true }, 200, { 'Set-Cookie': sessionCookie('', 0) })
 }
 
 export async function handleAuth(request, env, fetchImpl = fetch) {
-  const parts = new URL(request.url).pathname.split('/').filter(Boolean) // ['api', 'auth', action, provider?]
-  const [, , action, provider] = parts
+  const [, , action] = new URL(request.url).pathname.split('/').filter(Boolean) // api, auth, action
 
+  if (action === 'session' && request.method === 'POST') return createSession(request, env, fetchImpl)
   if (action === 'me' && request.method === 'GET') return me(request, env)
   if (action === 'logout' && request.method === 'POST') return logout(request)
-  if (action === 'login' && request.method === 'GET' && provider) return login(request, env, provider)
-  if (action === 'callback' && request.method === 'GET' && provider) return callback(request, env, provider, fetchImpl)
   return json({ success: false, message: 'Not found' }, 404)
 }

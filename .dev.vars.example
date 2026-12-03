@@ -5,12 +5,7 @@ FEEDBACK_TO=you@example.com
 WHATSAPP_PHONE=+15555550123
 CALLMEBOT_API_KEY=your_callmebot_key
 
-# Sign-in with Google, Facebook and LinkedIn (see README "Sign-in"). Leave a provider's pair empty to hide it.
-# SESSION_SECRET signs session cookies: generate with `openssl rand -hex 32`.
+# Sign-in with Google and Facebook through Firebase (see README "Sign-in").
+# FIREBASE_PROJECT_ID is the Firebase project id; SESSION_SECRET signs session cookies (openssl rand -hex 32).
+FIREBASE_PROJECT_ID=your-firebase-project-id
 SESSION_SECRET=replace_with_long_random_string
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-FACEBOOK_APP_ID=
-FACEBOOK_APP_SECRET=
-LINKEDIN_CLIENT_ID=
-LINKEDIN_CLIENT_SECRET=
