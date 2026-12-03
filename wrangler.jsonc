@@ -12,6 +12,10 @@
   // RESEND_API_KEY and FEEDBACK_TO are secrets set in the Cloudflare dashboard (or with
   // `npx wrangler secret put`). keep_vars stops deploys from wiping dashboard variables.
   "keep_vars": true,
+  // Optional user database for sign-ins. Create it once, paste the id, then uncomment:
+  //   npx wrangler d1 create visapulse-users
+  //   npx wrangler d1 migrations apply visapulse-users --remote
+  // "d1_databases": [{ "binding": "DB", "database_name": "visapulse-users", "database_id": "PASTE_ID", "migrations_dir": "migrations" }],
   // Non-production branch builds run `npx wrangler preview`, which requires this block.
   "previews": {},
   "observability": { "enabled": true }
